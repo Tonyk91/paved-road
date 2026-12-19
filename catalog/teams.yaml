@@ -1,0 +1,12 @@
+# Teams in the organization. Terraform creates them; repositories reference
+# them by name in repositories.yaml. Membership is managed in the identity
+# provider in a real enterprise (SCIM/EMU) — see docs/design.md.
+teams:
+  - name: platform
+    description: Platform engineering. Owns the paved road and approves production deploys.
+  - name: security
+    description: Security engineering. Read access everywhere, reviews restricted repositories.
+  - name: radar-software
+    description: Signal processing services.
+  - name: mission-planning
+    description: Mission planning APIs and tooling.

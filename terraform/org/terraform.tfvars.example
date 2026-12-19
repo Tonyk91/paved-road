@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+organization  = "paved-road-demo"
+billing_email = "you@example.com"
+plan          = "free"
+
+# A commit of the platform repository that contains the reusable workflows.
+# Get it with: git rev-parse HEAD   (after pushing)
+platform_sha = "0000000000000000000000000000000000000000"
+
+# Optional: numeric ID of the platform GitHub App (lets it bypass rulesets).
+# platform_app_id = 123456
+
+# Optional AWS wiring, from `terraform output` in terraform/aws-oidc.
+# aws_account_id  = "123456789012"
+# artifact_bucket = "paved-road-artifacts-123456789012"

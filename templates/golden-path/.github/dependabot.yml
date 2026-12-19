@@ -1,0 +1,14 @@
+version: 2
+updates:
+  # Keeps pinned actions AND the pinned platform workflows up to date.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      platform:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly

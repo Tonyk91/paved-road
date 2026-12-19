@@ -1,0 +1,63 @@
+name: New repository
+description: Get a repository on the paved road (CI, security and access set up for you).
+title: "New repository: "
+labels: [new-repository]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fill this in and the platform opens a pull request that adds your
+        repository to the catalog. When the platform team merges it, the
+        repository is created from the golden path within minutes.
+  - type: input
+    id: name
+    attributes:
+      label: Repository name
+      description: 3-40 characters, lowercase letters, digits and dashes.
+      placeholder: radar-tracker
+    validations:
+      required: true
+  - type: input
+    id: description
+    attributes:
+      label: Description
+      placeholder: One line on what the service does.
+    validations:
+      required: true
+  - type: dropdown
+    id: owner_team
+    attributes:
+      label: Owner team
+      description: Becomes CODEOWNER and gets maintain access.
+      options: [radar-software, mission-planning, platform, security]
+    validations:
+      required: true
+  - type: dropdown
+    id: visibility
+    attributes:
+      label: Visibility
+      options: [private, public]
+    validations:
+      required: true
+  - type: dropdown
+    id: classification
+    attributes:
+      label: Classification
+      description: Only "open" code may be public. "restricted" gets two required reviewers and no forks.
+      options: [internal, open, restricted]
+    validations:
+      required: true
+  - type: dropdown
+    id: aws_deploy
+    attributes:
+      label: Deploys to AWS
+      description: Adds a gated "production" environment and a keyless AWS role.
+      options: ["no", "yes"]
+    validations:
+      required: true
+  - type: input
+    id: readers
+    attributes:
+      label: Read-only teams
+      description: Optional, comma-separated.
+      placeholder: security

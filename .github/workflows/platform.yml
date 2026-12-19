@@ -1,0 +1,166 @@
+# The platform's own pipeline (GitOps): every change to the organization is a
+# pull request to this repository.
+#
+#   PR:            tests + policy + pin check + terraform validate (+ plan)
+#   merge to main: terraform apply, behind the "platform-production"
+#                  environment (a human approves before the org changes)
+#
+# Plan/apply run only when the repository variable PLATFORM_APPLY_ENABLED is
+# "true", i.e. once a remote state backend and the platform GitHub App exist.
+name: platform
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev]"
+      - run: ruff check . && ruff format --check .
+      - run: python -m pytest -q
+
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: open-policy-agent/setup-opa@b2b258e089860efaadaaf71bf6e3aecb4a3eeff1 # v2.4.0
+        with:
+          version: 1.21.1
+      - run: opa fmt --fail --list policy/
+      - run: opa test policy/ -v
+      - name: Evaluate the catalog against policy
+        run: |
+          python -m pip install pyyaml
+          python -m tools.catalog export catalog > catalog.json
+          opa eval --fail-defined -d policy/catalog.rego -i catalog.json \
+            --format raw 'data.catalog.deny[_]'
+
+  pinned-actions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/require-pinned-actions
+        with:
+          paths: .github
+
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # actionlint 1.7.12 predates the job.workflow_sha / job.workflow_repository
+      # context properties (GitHub changelog 2026-09-03); only that is ignored.
+      - uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
+        with:
+          args: -color -ignore "property \"workflow_(sha|repository)\" is not defined"
+
+  terraform-validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        stack: [org, aws-oidc]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive
+        working-directory: terraform/${{ matrix.stack }}
+      - run: terraform init -backend=false -input=false && terraform validate
+        working-directory: terraform/${{ matrix.stack }}
+
+  plan:
+    if: github.event_name == 'pull_request' && vars.PLATFORM_APPLY_ENABLED == 'true'
+    needs: [test, policy, pinned-actions, actionlint, terraform-validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.PLATFORM_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PLATFORM_APP_PRIVATE_KEY }}
+          owner: ${{ vars.ORG_NAME }}
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
+      - name: terraform plan
+        working-directory: terraform/org
+        env:
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
+          TF_VAR_organization: ${{ vars.ORG_NAME }}
+          TF_VAR_billing_email: ${{ secrets.ORG_BILLING_EMAIL }}
+          TF_VAR_platform_sha: ${{ vars.PLATFORM_SHA }}
+          TF_VAR_platform_app_id: ${{ vars.PLATFORM_APP_ID }}
+        run: |
+          terraform init -input=false -backend-config=backend.hcl
+          terraform plan -input=false -lock-timeout=5m -no-color | tee plan.txt
+
+  apply:
+    if: github.event_name == 'push' && vars.PLATFORM_APPLY_ENABLED == 'true'
+    needs: [test, policy, pinned-actions, actionlint, terraform-validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: platform-production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.PLATFORM_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PLATFORM_APP_PRIVATE_KEY }}
+          owner: ${{ vars.ORG_NAME }}
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
+      - name: terraform apply
+        working-directory: terraform/org
+        env:
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
+          TF_VAR_organization: ${{ vars.ORG_NAME }}
+          TF_VAR_billing_email: ${{ secrets.ORG_BILLING_EMAIL }}
+          TF_VAR_platform_sha: ${{ vars.PLATFORM_SHA }}
+          TF_VAR_platform_app_id: ${{ vars.PLATFORM_APP_ID }}
+        run: |
+          terraform init -input=false -backend-config=backend.hcl
+          terraform apply -input=false -lock-timeout=5m -auto-approve

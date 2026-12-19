@@ -1,0 +1,57 @@
+# Deploy an attested artifact to AWS without a single stored AWS key.
+#
+# GitHub issues a short-lived OIDC token for this job. AWS trusts it only if
+# the token says it comes from THIS repository AND the "production"
+# environment (see terraform/aws-oidc). The environment itself requires an
+# approval from the platform team, so "who may deploy" is enforced twice:
+# by GitHub (environment reviewers) and by AWS (IAM trust policy).
+name: reusable-aws-deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        default: production
+      aws-region:
+        type: string
+        default: eu-north-1
+      role-arn:
+        description: IAM role to assume (repository variable AWS_DEPLOY_ROLE_ARN).
+        type: string
+        required: true
+      bucket:
+        description: Artifact bucket (repository variable ARTIFACT_BUCKET).
+        type: string
+        required: true
+      artifact-name:
+        type: string
+        default: dist
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write # request the OIDC token AWS will verify
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: artifact
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ inputs.role-arn }}
+          aws-region: ${{ inputs.aws-region }}
+          role-session-name: gh-${{ github.run_id }}
+      - name: Upload artifact and SBOM
+        env:
+          BUCKET: ${{ inputs.bucket }}
+          REPO: ${{ github.event.repository.name }}
+          SHA: ${{ github.sha }}
+        run: aws s3 cp --recursive artifact "s3://${BUCKET}/artifacts/${REPO}/${SHA}/"

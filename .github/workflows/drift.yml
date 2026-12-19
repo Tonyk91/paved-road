@@ -1,0 +1,79 @@
+# Drift detection: did someone change the organization by hand?
+#
+# Every morning, `terraform plan -detailed-exitcode` compares the live
+# organization with the code. Exit code 2 means "live differs from code"
+# (for example a ruleset switched off in the web UI). The job then opens, or
+# updates, one issue labelled "drift" with the plan, so the change is either
+# codified by PR or reverted by the next apply.
+name: drift
+
+on:
+  schedule:
+    - cron: "17 6 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: vars.PLATFORM_APPLY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.PLATFORM_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PLATFORM_APP_PRIVATE_KEY }}
+          owner: ${{ vars.ORG_NAME }}
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
+      - id: plan
+        name: terraform plan -detailed-exitcode
+        working-directory: terraform/org
+        env:
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
+          TF_VAR_organization: ${{ vars.ORG_NAME }}
+          TF_VAR_billing_email: ${{ secrets.ORG_BILLING_EMAIL }}
+          TF_VAR_platform_sha: ${{ vars.PLATFORM_SHA }}
+          TF_VAR_platform_app_id: ${{ vars.PLATFORM_APP_ID }}
+        run: |
+          terraform init -input=false -backend-config=backend.hcl
+          set +e
+          terraform plan -input=false -lock-timeout=5m -detailed-exitcode -no-color > plan.txt
+          code=$?
+          set -e
+          echo "exitcode=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" = "1" ]; then cat plan.txt; exit 1; fi
+      - name: Report drift
+        if: steps.plan.outputs.exitcode == '2'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "The live organization no longer matches \`terraform/org\`."
+            echo "Either codify the change in a pull request or let the next apply revert it."
+            echo
+            echo '<details><summary>terraform plan</summary>'
+            echo
+            echo '```'
+            grep -E '^\s*[-+~]|will be|must be' terraform/org/plan.txt | head -200
+            echo '```'
+            echo '</details>'
+          } > body.md
+          existing=$(gh issue list --label drift --state open --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file body.md
+          else
+            gh label create drift --color B60205 --force
+            gh issue create --title "Drift detected in the organization" --label drift --body-file body.md
+          fi

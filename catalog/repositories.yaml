@@ -1,0 +1,31 @@
+# The repository catalog: one entry per repository on the paved road.
+#
+# Adding an entry here (by pull request, or via the "New repository" issue
+# form) is the ONLY way to create a repository in the organization. On merge,
+# Terraform creates the repository from the golden-path template with rulesets,
+# security features, team access and CODEOWNERS already in place.
+#
+# Fields:
+#   name            lowercase, digits and dashes, 3-40 chars
+#   description     one line
+#   owner_team      team from teams.yaml; gets maintain + becomes CODEOWNER
+#   visibility      public | private
+#   classification  open | internal | restricted  (restricted => private)
+#   aws_deploy      true to get a "production" environment + an AWS OIDC role
+#   readers         optional extra teams with read access
+repositories:
+  - name: radar-signal-service
+    description: Filters and classifies radar returns.
+    owner_team: radar-software
+    visibility: public
+    classification: open
+    aws_deploy: true
+    readers: [security]
+
+  - name: mission-planner-api
+    description: Route planning API for mission tooling.
+    owner_team: mission-planning
+    visibility: public
+    classification: open
+    aws_deploy: false
+    readers: [security]

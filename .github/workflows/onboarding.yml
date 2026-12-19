@@ -1,0 +1,103 @@
+# IssueOps self-service: "New repository" issue  ->  pull request to the catalog.
+#
+# Security notes (the issue body is untrusted input from anyone who can open
+# an issue):
+#   * The body reaches the script ONLY through an environment variable. It is
+#     never interpolated into `run:` with ${{ }}, which would let a crafted
+#     issue inject shell commands into the runner.
+#   * tools/onboard.py allow-lists every field before writing anything.
+#   * The result is a pull request, not a repository. The catalog policy runs
+#     on it and a platform engineer approves it like any other change.
+#
+# The PR is opened with the platform GitHub App's token when configured:
+# pull requests created with the default GITHUB_TOKEN do not trigger other
+# workflows, so the required checks would never start.
+name: onboarding
+
+on:
+  issues:
+    types: [opened, edited, labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onboarding-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  propose:
+    if: contains(github.event.issue.labels.*.name, 'new-repository')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - id: app
+        if: vars.PLATFORM_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.PLATFORM_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PLATFORM_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.app.outputs.token || github.token }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: open-policy-agent/setup-opa@b2b258e089860efaadaaf71bf6e3aecb4a3eeff1 # v2.4.0
+        with:
+          version: 1.21.1
+      - run: python -m pip install pyyaml
+
+      - id: entry
+        name: Validate the request and add it to the catalog
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: python -m tools.onboard catalog
+
+      - name: Check the new catalog against policy
+        run: |
+          python -m tools.catalog export catalog > catalog.json
+          opa eval --fail-defined -d policy/catalog.rego -i catalog.json \
+            --format raw 'data.catalog.deny[_]' | tee policy.txt
+
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          NAME: ${{ steps.entry.outputs.name }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          branch="onboard/${NAME}"
+          git config user.name "paved-road[bot]"
+          git config user.email "paved-road@users.noreply.github.com"
+          git switch -c "$branch"
+          git add catalog/repositories.yaml
+          git commit -m "catalog: add ${NAME} (closes #${ISSUE})"
+          git push --force origin "$branch"
+          url=$(gh pr list --head "$branch" --json url --jq '.[0].url')
+          if [ -z "$url" ]; then
+            url=$(gh pr create --head "$branch" \
+              --title "Onboard repository ${NAME}" \
+              --body "Adds \`${NAME}\` to the catalog. Requested in #${ISSUE}. Closes #${ISSUE}.")
+          fi
+          gh issue comment "$ISSUE" --body "Pull request opened: ${url}. The platform team reviews it; the repository is created on merge."
+
+      - name: Explain a rejected request
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+          REASON: ${{ steps.entry.outputs.error }}
+        run: |
+          {
+            echo "This request could not be turned into a pull request."
+            echo
+            if [ -n "$REASON" ]; then echo "Reason: \`${REASON}\`"; fi
+            if [ -s policy.txt ]; then echo; echo "Policy:"; echo '```'; cat policy.txt; echo '```'; fi
+            echo
+            echo "Edit the issue to fix it; this check runs again automatically."
+          } > comment.md
+          gh issue comment "$ISSUE" --body-file comment.md

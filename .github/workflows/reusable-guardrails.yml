@@ -1,0 +1,33 @@
+# Platform guardrails that run in every repository on the paved road.
+#
+# The checks are not copied into each repository: the caller pins this
+# workflow by SHA, and the job checks out the platform tooling from exactly
+# the repository and commit this workflow file came from (job.workflow_repository
+# and job.workflow_sha; the `github` context would describe the CALLER). One
+# fix here reaches every team through a Dependabot bump, and no team can
+# quietly edit the rules.
+name: reusable-guardrails
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  pinned-actions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .paved-road
+          persist-credentials: false
+      - uses: ./.paved-road/.github/actions/require-pinned-actions
+        with:
+          paths: .github

@@ -1,0 +1,19 @@
+name: Require pinned actions
+description: >
+  Fails if any `uses:` reference in the given paths is not pinned to a full
+  40-character commit SHA (or a sha256 digest for docker:// images).
+inputs:
+  paths:
+    description: Space-separated files or directories to scan.
+    default: .github
+runs:
+  using: composite
+  steps:
+    - name: Check that every action and reusable workflow is SHA-pinned
+      shell: bash
+      env:
+        PATHS: ${{ inputs.paths }}
+        PYTHONPATH: ${{ github.action_path }}/../../..
+      # PATHS is word-split on purpose (several paths); it comes from the
+      # workflow author, not from untrusted event data.
+      run: python3 -m tools.check_pins $PATHS
