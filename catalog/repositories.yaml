@@ -29,3 +29,13 @@ repositories:
     classification: open
     aws_deploy: false
     readers: [security]
+
+  - name: sensor-fusion-lib
+    description: Shared library for fusing radar and EO sensor tracks.
+    owner_team: radar-software
+    visibility: public
+    classification: open
+    aws_deploy: false
+    readers:
+    - security
+    - mission-planning
