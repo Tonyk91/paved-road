@@ -20,6 +20,41 @@ flowchart LR
   ci --> aws[deploy to AWS via OIDC<br/>no stored keys]
 ```
 
+## Live demo
+
+The demo organization **[paved-road-demo](https://github.com/paved-road-demo)** is managed
+entirely by `terraform/org` (54 resources, `terraform plan` reports no drift).
+
+| Evidence | Where |
+|---|---|
+| Golden-path pipeline green in a generated repository: lint, test, guardrails, CodeQL, build + SBOM + signed provenance | [mission-planner-api › Actions](https://github.com/paved-road-demo/mission-planner-api/actions) |
+| Self-service: issue → validated PR → merge → `terraform apply` → new repository | [issue #1](https://github.com/Tonyk91/paved-road/issues/1) → [PR #3](https://github.com/Tonyk91/paved-road/pull/3) → [sensor-fusion-lib](https://github.com/paved-road-demo/sensor-fusion-lib) |
+| Hostile request (shell and `${{ }}` injection in the form) rejected, nothing executed | [issue #2](https://github.com/Tonyk91/paved-road/issues/2) |
+| Unpinned action stopped twice (platform check fails, GitHub refuses to start the workflow), merge blocked. **Kept open on purpose** | [sensor-fusion-lib PR #1](https://github.com/paved-road-demo/sensor-fusion-lib/pull/1) |
+| Direct push to `main` refused, also for an organization owner | `GH013: Changes must be made through a pull request` |
+
+Verify a build yourself:
+
+```bash
+gh run download -R paved-road-demo/mission-planner-api -n dist
+gh attestation verify dist/app-0.1.0-py3-none-any.whl \
+  --repo paved-road-demo/mission-planner-api --signer-repo Tonyk91/paved-road
+```
+
+### Found only by applying for real
+
+- **The provider did not set `members_can_create_*` when it created the organization
+  settings**, although apply reported success. The next `plan` showed the drift; an
+  update applies them correctly. This is exactly what the daily drift job is for.
+- **A pull request opened with the default `GITHUB_TOKEN` starts no checks.** The onboarding
+  PR sat with zero check runs until a person reopened it. In production the PR is opened by
+  the platform GitHub App ([design §3](docs/design.md#3-github-app-not-personal-access-tokens)).
+- **`gh attestation verify --repo` alone fails** for these builds, because the signer is the
+  platform's reusable workflow, not the team's repository. `--signer-repo` makes the check
+  stricter, not weaker: a build signed by any other workflow is rejected.
+- **A stray `__pycache__` in the template broke `terraform plan`** (binary file). The
+  template file list now excludes cache output.
+
 ## What a team gets
 
 | | How |
@@ -95,9 +130,11 @@ GITHUB_TOKEN=$(gh auth token) terraform apply
   audit log streaming:** need GitHub Enterprise Cloud. The organization ruleset and
   required workflow are written in `enterprise.tf` behind `var.plan`; the identity design
   is in [docs/design.md](docs/design.md#5-identity-what-is-built-what-is-documented).
-- **Remote Terraform state:** the demo applies from a laptop with local state. The CI
-  plan/apply/drift jobs are wired but stay off until a backend with locking exists
-  (`PLATFORM_APPLY_ENABLED`).
+- **Remote Terraform state and the platform GitHub App:** the demo applies from a laptop
+  with local state, and onboarding PRs are opened with `GITHUB_TOKEN` (this repository
+  allows Actions to create pull requests for that reason). The CI plan/apply/drift jobs and
+  the App token path are wired but stay off until a backend with locking and the App exist
+  (`PLATFORM_APPLY_ENABLED`, `PLATFORM_APP_CLIENT_ID`).
 - **Self-hosted runners on Kubernetes:** on the roadmap, not here.
 
 ## License
