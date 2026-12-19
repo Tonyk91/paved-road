@@ -3,8 +3,12 @@ locals {
   teams        = { for t in yamldecode(file("${local.catalog_dir}/teams.yaml")).teams : t.name => t }
   repositories = { for r in yamldecode(file("${local.catalog_dir}/repositories.yaml")).repositories : r.name => r }
 
-  template_dir   = "${path.module}/../../templates/golden-path"
-  template_files = fileset(local.template_dir, "**")
+  template_dir = "${path.module}/../../templates/golden-path"
+  # Only source files: never local build or cache output from someone's laptop.
+  template_files = toset([
+    for f in fileset(local.template_dir, "**") : f
+    if !strcontains(f, "__pycache__") && !strcontains(f, ".pytest_cache") && !endswith(f, ".pyc")
+  ])
 }
 
 # ---------------------------------------------------------------------------
@@ -20,6 +24,8 @@ resource "github_organization_settings" "this" {
   members_can_create_public_repositories  = false
   members_can_create_private_repositories = false
   members_can_create_pages                = false
+  members_can_create_public_pages         = false
+  members_can_create_private_pages        = false
   members_can_fork_private_repositories   = false
   web_commit_signoff_required             = true
 

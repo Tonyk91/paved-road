@@ -33,8 +33,12 @@
 ## Verifying a build
 
 ```bash
-gh attestation verify dist/app-0.1.0-py3-none-any.whl --repo <org>/<repo>
+gh attestation verify dist/app-0.1.0-py3-none-any.whl \
+  --repo <org>/<repo> --signer-repo Tonyk91/paved-road
 ```
 
-This proves the file was built by your repository's workflow on GitHub, from a specific
-commit, and has not been changed since.
+This proves the file was built on GitHub from your repository at a specific commit, by
+the platform's pinned build workflow, and has not been changed since. `--signer-repo` is
+needed because the signing happens in the platform's reusable workflow, not in your
+repository; verifying with the wrong signer fails, which is the point. Add
+`--predicate-type https://spdx.dev/Document/v2.3` to verify the SBOM attestation.
